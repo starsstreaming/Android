@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
+import java.util.UUID
 
 @Composable
 fun rememberRecordInspection(dao: InspectionRecordDao?): ((InspectionTask) -> Unit)? {
@@ -53,6 +55,30 @@ fun InspectionHistoryScreen(dao: InspectionRecordDao, onBack: () -> Unit) {
     val records by remember(dao) { dao.observeAll() }.collectAsState(initial = null)
     val recordTask = rememberRecordInspection(dao)
     val demoTask = InspectionTask("A203-DEMO", "投影仪", "A203 实验室", "待巡检")
+    var showCustomDialog by rememberSaveable { mutableStateOf(false) }
+    var customDeviceName by rememberSaveable { mutableStateOf("") }
+    var customClassroom by rememberSaveable { mutableStateOf("") }
+
+    if (showCustomDialog) {
+        CustomInspectionDialog(
+            deviceName = customDeviceName,
+            onDeviceNameChange = { customDeviceName = it },
+            classroom = customClassroom,
+            onClassroomChange = { customClassroom = it },
+            onDismiss = { showCustomDialog = false },
+            onSave = {
+                showCustomDialog = false
+                recordTask?.invoke(
+                    InspectionTask(
+                        id = "CUSTOM-${UUID.randomUUID()}",
+                        deviceName = customDeviceName.trim(),
+                        location = customClassroom.trim(),
+                        status = "待巡检",
+                    )
+                )
+            },
+        )
+    }
 
     Surface(Modifier.fillMaxSize()) {
         Column(
@@ -64,6 +90,9 @@ fun InspectionHistoryScreen(dao: InspectionRecordDao, onBack: () -> Unit) {
             Text("离线演示任务 · ${demoTask.deviceName} · ${demoTask.location}")
             Button(onClick = { recordTask?.invoke(demoTask) }, modifier = Modifier.testTag("recordDemo")) {
                 Text("记录已巡检")
+            }
+            OutlinedButton(onClick = { showCustomDialog = true }) {
+                Text("自定义巡检")
             }
 
             val current = records
@@ -87,5 +116,45 @@ fun InspectionHistoryScreen(dao: InspectionRecordDao, onBack: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun CustomInspectionDialog(
+    deviceName: String,
+    onDeviceNameChange: (String) -> Unit,
+    classroom: String,
+    onClassroomChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("自定义巡检") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = deviceName,
+                    onValueChange = onDeviceNameChange,
+                    label = { Text("仪器名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("customDeviceName"),
+                )
+                OutlinedTextField(
+                    value = classroom,
+                    onValueChange = onClassroomChange,
+                    label = { Text("教室") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("customClassroom"),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = deviceName.isNotBlank() && classroom.isNotBlank(),
+                onClick = onSave,
+            ) { Text("保存巡检") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
