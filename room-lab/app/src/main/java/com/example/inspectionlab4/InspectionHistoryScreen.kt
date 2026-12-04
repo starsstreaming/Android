@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.map
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -53,16 +54,28 @@ fun InspectionHistoryScreen(dao: InspectionRecordDao, onOpen: (Long) -> Unit) {
     }
 }
 
+private sealed interface DetailState {
+    data object Loading : DetailState
+    data class Loaded(val record: InspectionRecord?) : DetailState
+}
+
 @Composable
 fun InspectionDetailScreen(dao: InspectionRecordDao, id: Long, onBack: () -> Unit) {
-    // TODO 4: Observe the requested ID through the DAO and collect the Flow as Compose state.
-    val record: InspectionRecord? = null
+    val detail by key(dao, id) {
+        val query = remember {
+            dao.observeById(id).map<InspectionRecord?, DetailState> { DetailState.Loaded(it) }
+        }
+        query.collectAsState(initial = DetailState.Loading)
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         PageHeading("巡检详情", onBack)
-        val item = record
-        if (item == null) {
-            Text("请完成 TODO 4：按记录 ID 加载详情")
+        val state = detail
+        val item = (state as? DetailState.Loaded)?.record
+        if (state == DetailState.Loading) {
+            Text("正在读取巡检详情")
+        } else if (item == null) {
+            Text("未找到该巡检记录")
         } else {
             Text(item.deviceName, style = MaterialTheme.typography.headlineSmall)
             Text("时间  ${item.recordedAt.formatTime("yyyy年M月d日 HH:mm")}")

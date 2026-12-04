@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -57,13 +58,13 @@ fun InspectionForm(task: InspectionTask, dao: InspectionRecordDao, onBack: () ->
     val remaining = MAX_PHOTOS - photos.size
 
     fun addPhotos(sources: List<() -> InputStream?>) {
-        if (busy || remaining == 0 || sources.isEmpty()) return
+        val available = (MAX_PHOTOS - photos.size).coerceAtLeast(0)
+        val accepted = sources.take(available)
+        if (busy || accepted.isEmpty()) return
         busy = true
         scope.launch {
             try {
                 val imported = withContext(Dispatchers.IO) {
-                    // TODO 2: Calculate how many of the incoming sources fit in the remaining slots.
-                    val accepted = sources.take(0)
                     accepted.mapNotNull { source ->
                         try {
                             savePhoto(context, source)
@@ -76,8 +77,8 @@ fun InspectionForm(task: InspectionTask, dao: InspectionRecordDao, onBack: () ->
                 }
                 photos = ArrayList(photos + imported)
                 message = when {
-                    imported.size < minOf(remaining, sources.size) -> "部分照片无法读取，请重试"
-                    sources.size > remaining -> "本次最多保存 3 张照片"
+                    imported.size < accepted.size -> "部分照片无法读取，请重试"
+                    sources.size > available -> "拍照与相册合计最多 $MAX_PHOTOS 张照片"
                     else -> null
                 }
             } finally {
@@ -90,9 +91,9 @@ fun InspectionForm(task: InspectionTask, dao: InspectionRecordDao, onBack: () ->
         if (allowed) cameraOpen = true else message = "请授予相机权限，或从相册选择照片"
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_PHOTOS)) { uris: List<Uri> ->
-        // TODO 1: Convert selected content Uris to stream suppliers using ContentResolver.
-        // Route them through addPhotos, the same function used by the camera.
-        if (uris.isNotEmpty()) message = "请完成 TODO 1：导入相册照片"
+        val resolver = context.contentResolver
+        val sources = uris.map { uri -> { resolver.openInputStream(uri) } }
+        addPhotos(sources)
     }
     val discard: () -> Unit = {
         if (!busy) {
@@ -151,24 +152,36 @@ fun InspectionForm(task: InspectionTask, dao: InspectionRecordDao, onBack: () ->
         OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth().testTag("address"),
             enabled = !busy, label = { Text("巡检地址") }, singleLine = true)
         Text("GPS 定位 · 下节课接入", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(
             enabled = !busy && address.isNotBlank(),
             modifier = Modifier.fillMaxWidth().testTag("save"),
             onClick = {
+                if (busy || address.isBlank()) return@Button
                 busy = true
                 scope.launch {
-                    try {
-                        // TODO 3: Build an InspectionRecord with the current task and form fields.
-                        // Insert through the DAO and pass the returned record ID to onSaved.
-                        message = "请完成 TODO 3：保存巡检记录"
+                    val savedId = try {
+                        val inspector = InspectorNameStore.observe(context.applicationContext).first()
+                        dao.insert(
+                            InspectionRecord(
+                                taskId = task.id,
+                                deviceName = task.deviceName,
+                                location = address.trim(),
+                                inspectorName = inspector,
+                                note = note,
+                                photoNames = photos.joinToString("\n"),
+                            )
+                        )
                     } catch (error: CancellationException) {
                         throw error
                     } catch (_: Exception) {
                         message = "保存失败，请重试"
+                        return@launch
                     } finally {
                         busy = false
                     }
+                    onSaved(savedId)
                 }
             },
         ) { Text("保存巡检记录") }
